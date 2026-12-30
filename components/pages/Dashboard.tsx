@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CalendarDays, ChevronRight, Plus } from "lucide-react";
 import type { DateRange } from "react-day-picker";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,35 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { PageHeader } from "@/components/pos-header";
-import { products, transactions } from "@/components/pos-data";
+
+type Transaction = {
+  id: number;
+  invoice: string;
+  time: string;
+  customer: string;
+  customer_name: string | null;
+  items: number;
+  payment: string;
+  status: string;
+  amount: string;
+};
+
+type Product = {
+  id: number;
+  name: string;
+  price: number;
+  stock: number;
+  emoji: string;
+  category: string;
+};
+
+type DashboardData = {
+  transactions: Transaction[];
+  products: Product[];
+  saleItems: Array<{ product_name: string; sold: number; revenue: number }>;
+  paymentMethods: Array<{ payment: string; count: number; total: number }>;
+  lowStockCount: number;
+};
 
 export default function Dashboard({ setPage }: { setPage: (page: "POS" | "Transactions") => void }) {
   const todayDate=new Date();
@@ -18,6 +46,23 @@ export default function Dashboard({ setPage }: { setPage: (page: "POS" | "Transa
   const [calendarOpen,setCalendarOpen]=useState(false);
   const [rangeStart,setRangeStart]=useState(todayDate);
   const [rangeEnd,setRangeEnd]=useState(todayDate);
+  const [data,setData]=useState<DashboardData>({ transactions: [], products: [], saleItems: [], paymentMethods: [], lowStockCount: 0 });
+  useEffect(() => {
+    let active = true;
+    async function loadDashboard() {
+      const response = await fetch("/api/dashboard", { cache: "no-store" });
+      const result = await response.json();
+      if (active && response.ok) setData(result);
+    }
+    loadDashboard();
+    const interval = window.setInterval(loadDashboard, 3000);
+    window.addEventListener("focus", loadDashboard);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      window.removeEventListener("focus", loadDashboard);
+    };
+  }, []);
   const formatRangeDate=(date:Date)=>date.toLocaleDateString("en-GB",{day:"2-digit",month:"short",year:"numeric"});
   const dateRange=period==="Today"||period==="Yesterday"
     ? formatRangeDate(rangeStart)
@@ -55,7 +100,16 @@ export default function Dashboard({ setPage }: { setPage: (page: "POS" | "Transa
     }
     setCalendarOpen(false);
   };
-  const stats = [["Today's Sales","₱48,250","+12.5% vs. yesterday"],["Transactions","156","+8.2% vs. yesterday"],["Pending Payments","₱1,240","3 transactions to follow up"],["Low Stock Items","4","Action: restock needed"]];
+  const totalSales = data.transactions.reduce((sum, transaction) => {
+    const amount = Number.parseFloat(String(transaction.amount));
+    return sum + (Number.isFinite(amount) ? amount : 0);
+  }, 0);
+  const pending = data.transactions.filter((transaction) => transaction.status === "Pending");
+  const pendingTotal = pending.reduce((sum, transaction) => {
+    const amount = Number.parseFloat(String(transaction.amount));
+    return sum + (Number.isFinite(amount) ? amount : 0);
+  }, 0);
+  const stats = [["Today's Sales",`₱${totalSales.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,"Live database total"],["Transactions",String(data.transactions.length),"Live database count"],["Pending Payments",`₱${pendingTotal.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,`${pending.length} transactions to follow up`],["Low Stock Items",String(data.lowStockCount),"Action: restock needed"]];
   return (
     <div className="p-5 lg:p-7">
       <PageHeader title="Dashboard" subtitle={today} actions={<div className="flex gap-2">
@@ -87,11 +141,11 @@ export default function Dashboard({ setPage }: { setPage: (page: "POS" | "Transa
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{stats.map(([title,value,note],i)=><Card key={title}><CardContent className="pt-5"><p className="text-sm text-muted-foreground">{title}</p><p className="mt-2 text-2xl font-bold">{value}</p><p className={`mt-1 text-xs ${i<2?"text-emerald-600":"text-amber-600"}`}>{note}</p></CardContent></Card>)}</div>
       <div className="mt-5 grid gap-5 xl:grid-cols-[2fr_1fr]">
         <Card><CardHeader><CardTitle>Sales by Hour</CardTitle><p className="text-xs text-muted-foreground">Peak at 12 PM • today so far</p></CardHeader><CardContent><div className="flex h-52 items-end gap-4">{[2.5,3.5,4.2,5.3,7,6.5,5.2,5.7,4.7].map((h,i)=><div key={i} className="flex flex-1 flex-col items-center gap-2"><div className="w-full rounded-t bg-black" style={{height:h*24}}/><span className="text-[10px] text-muted-foreground">{i+8}AM</span></div>)}</div></CardContent></Card>
-        <Card><CardHeader><CardTitle>Payment Methods</CardTitle><p className="text-xs text-muted-foreground">Share of today&apos;s sales</p></CardHeader><CardContent className="space-y-4">{[["Cash","46%","₱22,195"],["GCash","31%","₱14,958"],["Card","17%","₱8,202"],["Maya","6%","₱2,895"]].map(([name,pct,total])=><div key={name}><div className="flex justify-between text-sm"><b>{name}</b><span>{pct} <b className="ml-3">{total}</b></span></div><div className="mt-1 h-2 rounded bg-muted"><div className="h-full rounded bg-black" style={{width:pct}}/></div></div>)}</CardContent></Card>
+        <Card><CardHeader><CardTitle>Payment Methods</CardTitle><p className="text-xs text-muted-foreground">Share of all sales</p></CardHeader><CardContent className="space-y-4">{data.paymentMethods.map((method)=><div key={method.payment}><div className="flex justify-between text-sm"><b>{method.payment}</b><span>{method.count} <b className="ml-3">₱{Number(method.total).toLocaleString()}</b></span></div><div className="mt-1 h-2 rounded bg-muted"><div className="h-full rounded bg-black" style={{width:`${totalSales ? Number(method.total)/totalSales*100 : 0}%`}}/></div></div>)}</CardContent></Card>
       </div>
       <div className="mt-5 grid gap-5 xl:grid-cols-[2fr_1fr]">
-        <Card><CardHeader className="flex-row items-center justify-between"><CardTitle>Recent Transactions</CardTitle><Button variant="ghost" size="sm" onClick={()=>setPage("Transactions")}>View all <ChevronRight/></Button></CardHeader><CardContent><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="text-xs text-muted-foreground"><tr>{["Invoice","Time","Customer","Items","Payment","Status","Amount"].map(h=><th key={h} className="pb-3">{h}</th>)}</tr></thead><tbody>{transactions.map(r=><tr key={r[0]} className="border-t"><td className="py-3 font-semibold">{r[0]}</td><td>{r[1]}</td><td>{r[2]}</td><td>{r[3]}</td><td>{r[4]}</td><td><Badge variant={r[5]==="Paid"?"success":r[5]==="Refunded"?"destructive":"warning"}>{r[5]}</Badge></td><td className="font-semibold">₱{r[6]}</td></tr>)}</tbody></table></div></CardContent></Card>
-        <Card><CardHeader><CardTitle>Top Products</CardTitle><p className="text-xs text-muted-foreground">Best sellers today</p></CardHeader><CardContent className="space-y-4">{products.slice(0,5).map(p=><div key={p[0]} className="flex items-center gap-3"><span className="text-2xl">{p[3]}</span><div className="flex-1"><p className="text-sm font-medium">{p[0]}</p><p className="text-xs text-muted-foreground">{p[2]} sold</p></div><b className="text-sm">₱{p[1]}</b></div>)}</CardContent></Card>
+        <Card><CardHeader className="flex-row items-center justify-between"><CardTitle>Recent Transactions</CardTitle><Button variant="ghost" size="sm" onClick={()=>setPage("Transactions")}>View all <ChevronRight/></Button></CardHeader><CardContent><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="text-xs text-muted-foreground"><tr>{["Invoice","Time","Customer","Items","Payment","Status","Amount"].map(h=><th key={h} className="pb-3">{h}</th>)}</tr></thead><tbody>{data.transactions.slice(0,6).map(transaction=><tr key={transaction.id} className="border-t"><td className="py-3 font-semibold">{transaction.invoice}</td><td>{transaction.time}</td><td>{transaction.customer_name || transaction.customer}</td><td>{transaction.items}</td><td>{transaction.payment}</td><td><Badge variant={transaction.status==="Paid"?"success":transaction.status==="Refunded"?"destructive":"warning"}>{transaction.status}</Badge></td><td className="font-semibold">₱{transaction.amount}</td></tr>)}</tbody></table></div></CardContent></Card>
+        <Card><CardHeader><CardTitle>Top Products</CardTitle><p className="text-xs text-muted-foreground">Live best sellers</p></CardHeader><CardContent className="space-y-4">{data.saleItems.map(item=><div key={item.product_name} className="flex items-center gap-3"><div className="flex-1"><p className="text-sm font-medium">{item.product_name}</p><p className="text-xs text-muted-foreground">{item.sold} sold</p></div><b className="text-sm">₱{Number(item.revenue).toLocaleString()}</b></div>)}</CardContent></Card>
       </div>
     </div>
   );
